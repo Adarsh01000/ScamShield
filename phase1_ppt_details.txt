@@ -1,0 +1,52 @@
+ScamShield AI: Phase-1 Presentation Details
+
+================================================================================
+1. ABSTRACT
+================================================================================
+ScamShield AI is an AI-based multi-modal scam detection system designed to identify and explain potentially fraudulent digital communications across SMS, WhatsApp messages, emails, website URLs, and screenshots. Conventional detection approaches often focus on a single signal, such as keywords, URL reputation, or blacklists, which may not adequately capture evolving and socially engineered scam attempts. ScamShield AI combines multiple specialized analysis modules to produce an evidence-based risk assessment instead of returning only a binary scam label. For text inputs, an NLP model analyzes contextual patterns such as urgency, impersonation, threats, financial requests, credential requests, and suspicious social-engineering language. For URLs, a machine-learning model analyzes lexical and structural characteristics such as domain length, subdomains, unusual characters, IP-based hosts, suspicious tokens, and abnormal domain patterns. Screenshots are processed using OCR to extract visible text and URLs, with an optional visual phishing classifier for webpage appearance. The outputs of the available modalities are combined using a risk-fusion mechanism to generate a normalized risk score and ranked indicators. An LLM is used as a controlled explanation layer that converts structured model evidence into a clear human-readable justification without acting as the sole classifier. The prototype will be implemented as a modular web application and evaluated using precision, recall, F1-score, confusion matrices, false-positive analysis, and multi-modal ablation tests. The proposed system aims to provide an accessible, explainable, and extensible solution for detecting scam indicators in real-world digital communications.
+
+
+================================================================================
+2. LITERATURE SURVEY
+================================================================================
+* Traditional Phishing and Scam Detection:
+Early approaches heavily relied on blacklists and keyword-matching. While effective against known threats, these methods struggle with zero-day attacks and obfuscation techniques.
+
+* NLP in Text-Based Fraud Detection:
+Recent studies highlight the efficacy of Natural Language Processing (NLP) in detecting social engineering tactics. Techniques using Transformer-based models (like BERT) have shown high accuracy in classifying deceptive language, urgency, and impersonation in emails and SMS.
+
+* URL Analysis and Machine Learning:
+Machine learning techniques have been widely adopted to analyze URL lexical features (e.g., length, character distribution, suspicious tokens) and structural anomalies. Research demonstrates that Random Forests and SVMs perform exceptionally well in distinguishing benign URLs from malicious ones without needing to visit the page.
+
+* Image Processing and OCR in Security:
+Attackers increasingly use images (screenshots) to bypass text-based filters. Current literature shows that Optical Character Recognition (OCR) combined with visual similarity classifiers can effectively extract hidden text and identify spoofed brand logos or UI elements.
+
+* Multi-Modal Fusion Systems:
+State-of-the-art research is shifting towards multi-modal systems that aggregate signals from text, URLs, and images. Studies show that fusion mechanisms (e.g., late fusion or weighted voting) significantly improve overall detection metrics (F1-score) and reduce false positives compared to single-modality systems.
+
+* Explainable AI (XAI) in Cybersecurity:
+A major gap in current commercial systems is the lack of explainability (the "black box" problem). The use of Large Language Models (LLMs) to translate structured feature importance and model confidence into natural language justifications is an emerging and highly impactful area of research.
+
+
+================================================================================
+3. FUNCTIONAL REQUIREMENTS
+================================================================================
+* Multi-Modal Input Handling: The system must allow users to input text (SMS, emails, chat), URLs, and upload image files (screenshots).
+* Text Analysis Module: The system must analyze text to detect indicators of social engineering, such as urgency, threats, or financial requests.
+* URL Feature Extraction: The system must parse URLs to extract lexical and structural features (e.g., abnormal subdomains, IP-based hosts) and classify them.
+* OCR Processing: The system must be able to process uploaded screenshots to extract visible text and embedded URLs.
+* Risk Fusion Engine: The system must aggregate the outputs from the text, URL, and image modules to calculate a unified, normalized risk score (e.g., 0-100%).
+* LLM Explanation Generation: The system must generate a human-readable summary explaining the specific reasons behind the assigned risk score based on the extracted evidence.
+* Result Presentation: The UI must display the risk score, the severity level (e.g., Safe, Suspicious, Malicious), ranked threat indicators, and the LLM-generated explanation.
+
+
+================================================================================
+4. NON-FUNCTIONAL REQUIREMENTS
+================================================================================
+* Performance & Latency: The system should provide an analysis result within a reasonable time frame (e.g., under 5 seconds for text/URLs, and under 10 seconds for images).
+* Accuracy: The detection models must aim for high precision and recall, minimizing both false positives (flagging safe content as a scam) and false negatives (missing actual scams).
+* Extensibility & Modularity: The architecture must be highly modular, allowing new detection models or modalities to be added or updated without disrupting the core system.
+* Scalability: The web application should be able to handle multiple concurrent analysis requests from different users smoothly.
+* Explainability: The explanations generated must be clear, concise, and easily understood by non-technical end-users.
+* Security & Privacy: User-submitted data (texts, images) must be processed securely. The system should not permanently store sensitive user data without explicit consent.
+* Usability: The web application must have a clean, intuitive, and responsive user interface suitable for both desktop and mobile devices.
