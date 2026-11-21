@@ -1,0 +1,44 @@
+# Git and Version Control
+.git
+.gitignore
+
+# Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+
+# Python cache and temporary files
+__pycache__/
+*.py[cod]
+*$py.class
+*.pytest_cache
+.pytest_cache/
+
+# Environment Variables & Secrets (CRITICAL ZERO-TRUST SECURITY)
+.env
+.env.*
+!.env.example
+
+# Large Presentation & Binary Assets not needed in container
+*.pptx
+*.docx
+*.webp
+*.png
+*.jpg
+!background.jpg
+
+# Testing & Development files
+tests/
+*.bat
+Launch_*.bat
+Share_*.bat
+
+# Documentation
+DEPLOYMENT_OPTIONS.md
+DESIGN.md
+PROJECT_REPORT_AND_VIVA.md
+prompt.txt
+README (1).md
+scale.com-design.md
+phase1_ppt_details.txt
