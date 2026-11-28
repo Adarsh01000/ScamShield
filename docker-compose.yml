@@ -1,0 +1,36 @@
+version: '3.8'
+
+services:
+  scamshield-web:
+    build: .
+    container_name: scamshield_web
+    restart: unless-stopped
+    ports:
+      - "8501:8501"
+    environment:
+      - APP_NAME=ScamShield AI
+      - ENVIRONMENT=production
+      - DEBUG=false
+      - SECRET_KEY=scamshield-docker-production-secret-key-2026
+      - DATABASE_URL=data/scamshield.db
+    volumes:
+      - scamshield-data:/app/data
+
+  scamshield-api:
+    build: .
+    container_name: scamshield_api
+    restart: unless-stopped
+    command: ["uvicorn", "src.api:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "8000:8000"
+    environment:
+      - APP_NAME=ScamShield AI
+      - ENVIRONMENT=production
+      - DEBUG=false
+      - SECRET_KEY=scamshield-docker-production-secret-key-2026
+      - DATABASE_URL=data/scamshield.db
+    volumes:
+      - scamshield-data:/app/data
+
+volumes:
+  scamshield-data:
