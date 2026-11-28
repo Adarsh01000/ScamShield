@@ -11,7 +11,7 @@ services:
       - APP_NAME=ScamShield AI
       - ENVIRONMENT=production
       - DEBUG=false
-      - SECRET_KEY=scamshield-docker-production-secret-key-2026
+      - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env before running Docker Compose}
       - DATABASE_URL=data/scamshield.db
     volumes:
       - scamshield-data:/app/data
@@ -27,7 +27,7 @@ services:
       - APP_NAME=ScamShield AI
       - ENVIRONMENT=production
       - DEBUG=false
-      - SECRET_KEY=scamshield-docker-production-secret-key-2026
+      - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env before running Docker Compose}
       - DATABASE_URL=data/scamshield.db
     volumes:
       - scamshield-data:/app/data

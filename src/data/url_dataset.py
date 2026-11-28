@@ -35,6 +35,16 @@ DATASET = [
     ("https://www.spotify.com/us/premium/", 0),
     ("https://www.chase.com/personal/banking", 0),
     ("https://www.bankofamerica.com/online-banking/", 0),
+    ("https://accounts.google.com/signin/v2/identifier", 0),
+    ("https://login.microsoftonline.com/common/oauth2/authorize", 0),
+    ("https://github.com/login?return_to=%2Fsettings", 0),
+    ("https://www.amazon.in/ap/signin", 0),
+    ("https://www.irctc.co.in/nget/train-search", 0),
+    ("https://incometax.gov.in/iec/foportal/", 0),
+    ("http://neverssl.com/", 0),
+    ("http://httpbin.org/get?param=test", 0),
+    ("https://www.wikipedia.org/wiki/Phishing", 0),
+    ("https://www.cloudflare.com/learning/security/what-is-phishing/", 0),
 
     # --- Phishing / Scam URLs (label: 1) ---
     ("http://paypal-security-update-center.xyz/login.php", 1),
@@ -66,5 +76,16 @@ DATASET = [
     ("http://binance-unauthorized-withdrawal-alert.live/cancel-order", 1),
     ("http://198.51.100.23/update-banking-profile/otp-verify.php", 1),
     ("http://airtel-5g-sim-upgrade-free.online/verify-sim-status", 1),
-    ("http://epfo-claim-settlement-kyc.work/epf/member-passbook", 1)
+    ("http://epfo-claim-settlement-kyc.work/epf/member-passbook", 1),
+    # HTTPS phishing URLs (prevents spurious is_https==0 shortcut)
+    ("https://sbi-kyc-update-portal.xyz/login/verify.php", 1),
+    ("https://secure-paypal-resolution-center.top/signin", 1),
+    ("https://amazon-order-refund-claim.icu/authenticate", 1),
+    ("https://hdfc-pan-rekyc-alert.buzz/update-details", 1),
+    ("https://apple-id-locked-verification.online/account", 1),
+    ("https://metamask-wallet-sync-auth.live/seed-verify", 1),
+    ("https://customs-parcel-clearance-fee.click/pay-now", 1),
+    ("https://icici-reward-points-claim.work/redeem", 1),
+    ("https://microsoft-account-unusual-signin.monster/verify", 1),
+    ("https://netflix-payment-declined-update.rest/billing", 1)
 ]

@@ -9,12 +9,6 @@ class RiskFusionAgent:
     into a calibrated 0-100 risk score with auditable calculation steps.
     """
     def __init__(self):
-        self.weights = {
-            "text": settings.WEIGHT_TEXT,
-            "url": settings.WEIGHT_URL,
-            "vision": settings.WEIGHT_VISION,
-            "ocr": 0.20
-        }
         self.correlation_boost = settings.CORRELATION_BOOST
         self.last_audit_trail: Dict[str, Any] = {}
         self.last_modality_scores: Dict[str, float] = {}
@@ -109,8 +103,7 @@ class RiskFusionAgent:
         # Save audit record
         self.last_modality_scores = modality_scores
         self.last_audit_trail = {
-            "formula": "Sum(severity_weight * confidence) * multi_modal_boost",
-            "weights_used": self.weights,
+            "formula": "min(Sum(severity_weight * confidence) * multi_modal_boost, 100.0)",
             "raw_score": round(raw_score / applied_boost, 2),
             "multi_modal_boost": applied_boost,
             "final_score": final_score,

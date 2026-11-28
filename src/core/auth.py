@@ -24,30 +24,41 @@ security_bearer = HTTPBearer(auto_error=False)
 class AuthManager:
     """Manages password hashing, JWT validation, and RBAC enforcement."""
 
-    ITERATIONS = 100_000
+    ITERATIONS = 600_000
+    LEGACY_ITERATIONS = 100_000
     ALGORITHM = "HS256"
 
     @classmethod
-    def hash_password(cls, password: str, salt: Optional[str] = None) -> Tuple[str, str]:
+    def hash_password(cls, password: str, salt: Optional[str] = None, iterations: Optional[int] = None) -> Tuple[str, str]:
         """
-        Hashes password using PBKDF2-HMAC-SHA256 with 100,000 iterations and a unique salt.
+        Hashes password using PBKDF2-HMAC-SHA256 with 600,000 iterations and a unique salt.
         Returns: (password_hash, salt)
         """
         if not salt:
             salt = os.urandom(16).hex()
+        iters = iterations or cls.ITERATIONS
         pwd_bytes = password.encode("utf-8")
         salt_bytes = salt.encode("utf-8")
-        key = hashlib.pbkdf2_hmac("sha256", pwd_bytes, salt_bytes, cls.ITERATIONS)
-        return key.hex(), salt
+        key = hashlib.pbkdf2_hmac("sha256", pwd_bytes, salt_bytes, iters)
+        return f"pbkdf2_sha256${iters}${key.hex()}", salt
 
     @classmethod
     def verify_password(cls, password: str, stored_hash: str, salt: str) -> bool:
         """
-        Verifies password against stored hash using constant-time comparison.
-        Prevents timing analysis attacks.
+        Verifies password against stored hash (supporting versioned and legacy 100k hashes)
+        using constant-time comparison.
         """
-        computed_hash, _ = cls.hash_password(password, salt)
-        return hmac.compare_digest(computed_hash, stored_hash)
+        if stored_hash.startswith("pbkdf2_sha256$"):
+            parts = stored_hash.split("$", 2)
+            if len(parts) != 3:
+                return False
+            iters = int(parts[1])
+            computed_hash, _ = cls.hash_password(password, salt, iterations=iters)
+            return hmac.compare_digest(computed_hash, stored_hash)
+
+        # Legacy unprefixed 100,000-iteration hash
+        key = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), cls.LEGACY_ITERATIONS)
+        return hmac.compare_digest(key.hex(), stored_hash)
 
     @classmethod
     def _base64url_encode(cls, data: bytes) -> str:
@@ -100,6 +111,10 @@ class AuthManager:
                 raise HTTPException(status_code=401, detail="Invalid token structure.")
 
             header_b64, payload_b64, sig_b64 = parts
+            header = json.loads(cls._base64url_decode(header_b64).decode('utf-8'))
+            if not isinstance(header, dict) or header.get("alg") != cls.ALGORITHM or header.get("typ") != "JWT":
+                raise HTTPException(status_code=401, detail="Unsupported token header.")
+
             signing_input = f"{header_b64}.{payload_b64}".encode('utf-8')
             expected_sig = hmac.new(settings.SECRET_KEY.encode('utf-8'), signing_input, hashlib.sha256).digest()
             actual_sig = cls._base64url_decode(sig_b64)
@@ -115,6 +130,11 @@ class AuthManager:
             if payload.get("exp", 0) < time.time():
                 raise HTTPException(status_code=401, detail="Token has expired. Please log in again.")
 
+            # Check revocation denylist
+            jti = payload.get("jti")
+            if jti and DatabaseManager.is_token_revoked(jti):
+                raise HTTPException(status_code=401, detail="Token has been revoked. Please log in again.")
+
             return payload
         except HTTPException:
             raise
@@ -127,8 +147,8 @@ class AuthManager:
         email_clean = email.strip().lower()
         if not email_clean or "@" not in email_clean:
             raise ValueError("Invalid email format.")
-        if len(password) < 8:
-            raise ValueError("Password must be at least 8 characters long.")
+        if len(password) < 8 or not any(c.isalpha() for c in password) or not any(c.isdigit() for c in password):
+            raise ValueError("Password must be at least 8 characters and include both letters and numbers.")
 
         existing = DatabaseManager.get_user_by_email(email_clean)
         if existing:
@@ -156,13 +176,26 @@ class AuthManager:
         return None
 
     @classmethod
+    def revoke_token(cls, token: str) -> None:
+        """Revokes an active JWT by storing its jti until expiration."""
+        try:
+            payload = cls.decode_access_token(token)
+            jti = payload.get("jti")
+            exp = payload.get("exp", time.time() + 3600)
+            if jti:
+                DatabaseManager.revoke_token(jti, float(exp))
+        except Exception:
+            pass
+
+    @classmethod
     def seed_initial_admin(cls):
-        """Creates a default secure admin user if the database has zero users."""
+        """Seeds an initial admin only when explicitly configured via environment variables."""
         users = DatabaseManager.list_users(limit=1)
         if not users:
-            admin_email = "admin@scamshield.internal"
-            admin_pwd = "Admin@ScamShield2026!"
-            cls.register_user(admin_email, admin_pwd, role="admin")
+            admin_email = os.getenv("ADMIN_EMAIL", "").strip()
+            admin_pwd = os.getenv("ADMIN_INITIAL_PASSWORD", "")
+            if admin_email and len(admin_pwd) >= 12:
+                cls.register_user(admin_email, admin_pwd, role="admin")
 
 
 # Seed admin user on start
@@ -207,7 +240,9 @@ def get_current_user_optional(credentials: Optional[HTTPAuthorizationCredentials
         payload = AuthManager.decode_access_token(credentials.credentials)
         user_id = payload.get("sub")
         if user_id:
-            return DatabaseManager.get_user_by_id(user_id)
+            user = DatabaseManager.get_user_by_id(user_id)
+            if user and user.get("is_active", 1):
+                return user
     except Exception:
         return None
     return None

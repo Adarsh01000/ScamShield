@@ -5,6 +5,7 @@ Validates the 20-Point Security Hardening Protocol under hostile conditions.
 
 import os
 import sys
+import uuid
 import pytest
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
@@ -149,4 +150,69 @@ def test_error_masking_hides_stack_traces():
     assert "/var/secret/db.sqlite" not in masked["error"]
     assert masked["status"] == "error"
     assert masked["reference_id"].startswith("ERR-")
+
+
+def test_register_cannot_self_elevate_admin():
+    """Public registration must never grant admin role regardless of payload."""
+    import uuid
+    unique_email = f"elevate_{uuid.uuid4().hex[:8]}@test.internal"
+    res = register(UserRegisterRequest(email=unique_email, password=TEST_PWD, role="admin", consent=True))
+    assert res["user"]["role"] == "user"
+
+
+def test_production_rejects_default_secret_key():
+    """Production mode must fail fast if SECRET_KEY is default or too short."""
+    from src.core.config import Settings, _DEV_DEFAULT_SECRET_KEY
+    with pytest.raises(RuntimeError):
+        Settings.validate_production_security(env="production", secret_key=_DEV_DEFAULT_SECRET_KEY)
+    with pytest.raises(RuntimeError):
+        Settings.validate_production_security(env="production", secret_key="short-key")
+    # Valid 32+ char key passes
+    Settings.validate_production_security(env="production", secret_key="a" * 32)
+
+
+def test_jwt_revocation_and_header_validation():
+    """Logout/revoked JWTs and unsupported alg headers must be rejected with 401."""
+    import base64
+    import json
+    from fastapi.testclient import TestClient
+    from src.api import app
+
+    tc = TestClient(app)
+    email = f"revoke_{uuid.uuid4().hex[:8]}@test.internal"
+    r_reg = tc.post("/auth/register", json={"email": email, "password": TEST_PWD, "consent": True})
+    assert r_reg.status_code == 201
+    tok = r_reg.json()["access_token"]
+
+    assert tc.get("/auth/me", headers={"Authorization": f"Bearer {tok}"}).status_code == 200
+    r_out = tc.post("/auth/logout", headers={"Authorization": f"Bearer {tok}"})
+    assert r_out.status_code == 200
+    assert tc.get("/auth/me", headers={"Authorization": f"Bearer {tok}"}).status_code == 401
+
+    # Unsupported alg=none header rejected
+    hdr_none = base64.urlsafe_b64encode(json.dumps({"alg": "none", "typ": "JWT"}).encode()).rstrip(b"=").decode()
+    parts = tok.split(".")
+    forged = f"{hdr_none}.{parts[1]}.{parts[2]}"
+    assert tc.get("/auth/me", headers={"Authorization": f"Bearer {forged}"}).status_code == 401
+
+
+def test_deactivated_user_rejected_on_optional_auth_and_password_policy():
+    """Deactivated users must not pass optional auth, and weak passwords are rejected."""
+    with pytest.raises(ValueError):
+        AuthManager.register_user("weakpwd@test.internal", "onlyletters")
+
+    email = f"deact_{uuid.uuid4().hex[:8]}@test.internal"
+    u = AuthManager.register_user(email, TEST_PWD)
+    tok = AuthManager.create_access_token(u["id"], u["email"], "user")
+
+    conn = DatabaseManager.get_connection()
+    try:
+        with conn:
+            conn.execute("UPDATE users SET is_active = 0 WHERE id = ?;", (u["id"],))
+    finally:
+        conn.close()
+
+    from fastapi.security import HTTPAuthorizationCredentials
+    from src.core.auth import get_current_user_optional
+    assert get_current_user_optional(HTTPAuthorizationCredentials(scheme="Bearer", credentials=tok)) is None
 

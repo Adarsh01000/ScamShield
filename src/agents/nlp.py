@@ -66,8 +66,8 @@ class NLPAgent:
                 evidence="urgent / account will be blocked",
                 explanation="The text creates pressure to act immediately."
             ))
-        elif any(w in text for w in ["immediately", "act now", "suspended within", "24 hours", "expires today", "last chance", "final warning", "deactivated"]):
-            match = next(w for w in ["immediately", "act now", "suspended within", "24 hours", "expires today", "last chance", "final warning", "deactivated"] if w in text)
+        elif any(w in text for w in ["immediately", "act now", "suspended within", "24 hours", "expires today", "last chance", "final warning", "final notice", "deactivated"]):
+            match = next(w for w in ["immediately", "act now", "suspended within", "24 hours", "expires today", "last chance", "final warning", "final notice", "deactivated"] if w in text)
             evidence_list.append(Evidence(
                 indicator="urgency_language",
                 detected=True,
@@ -79,8 +79,13 @@ class NLPAgent:
             ))
 
         # 2. Coercive Threat & Legal/Arrest Pressure
-        if any(w in text for w in ["legal action", "arrest warrant", "police case", "court notice", "penalty fine", "electricity disconnect", "power cut"]):
-            match = next(w for w in ["legal action", "arrest warrant", "police case", "court notice", "penalty fine", "electricity disconnect", "power cut"] if w in text)
+        coercive_triggers = [
+            "legal action", "arrest warrant", "police case", "court notice",
+            "penalty fine", "electricity disconnect", "power cut",
+            "power supply will be disconnected", "unpaid electricity bill"
+        ]
+        if any(w in text for w in coercive_triggers):
+            match = next(w for w in coercive_triggers if w in text)
             evidence_list.append(Evidence(
                 indicator="coercive_threat",
                 detected=True,
@@ -181,14 +186,15 @@ class NLPAgent:
                 evidence="High-yield part-time task or work-from-home lure detected",
                 explanation="Task scams trick victims into small deposits before stealing larger sums."
             ))
-        elif any(w in text for w in ["wire transfer", "send money", "crypto", "bitcoin", "processing fee", "refundable deposit"]):
+
+        if any(w in text for w in ["wire transfer", "send money", "crypto", "bitcoin", "processing fee", "refundable deposit", "weekly return", "daily profits", "deposit minimum"]):
             evidence_list.append(Evidence(
                 indicator="financial_request",
                 detected=True,
                 severity="high",
                 confidence=0.84,
                 source="nlp_agent",
-                evidence="Direct payment or fund transfer request",
+                evidence="Direct payment, advance fee, or high-return deposit request",
                 explanation="Solicitation of funds via non-standard or pressure tactics indicates financial fraud."
             ))
 

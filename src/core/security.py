@@ -8,11 +8,13 @@ and production error masking.
 import io
 import re
 import html
+import ipaddress
 import unicodedata
 import hashlib
 import time
 import uuid
 import logging
+from urllib.parse import urlparse
 from typing import Optional, Dict, Any, List
 from PIL import Image
 from src.core.config import settings
@@ -154,6 +156,12 @@ class SecurityGuard:
         try:
             image_stream = io.BytesIO(file_bytes)
             with Image.open(image_stream) as img:
+                width, height = img.size
+                if width * height > 25_000_000:
+                    return {
+                        "valid": False,
+                        "error": "Image dimensions exceed maximum safe pixel limit (decompression bomb protection)."
+                    }
                 img.verify()
                 detected_format = img.format.upper() if img.format else "UNKNOWN"
 
@@ -190,19 +198,32 @@ class SecurityGuard:
             return {"valid": False, "error": "URL cannot be empty."}
 
         url_str = url.strip()
-        lowered = url_str.lower()
+        # Strip control/whitespace characters before scheme check to block obfuscated pseudo-protocols
+        scheme_check = re.sub(r"[\x00-\x20]+", "", url_str).lower()
 
         # Check dangerous pseudo-protocols
         for bad_scheme in DANGEROUS_SCHEMES:
-            if lowered.startswith(bad_scheme):
+            if scheme_check.startswith(bad_scheme):
                 return {
                     "valid": False,
                     "is_dangerous": True,
                     "error": f"Security Block: Dangerous pseudo-protocol detected ({bad_scheme}). Execution denied."
                 }
 
-        # Check for RFC 1918 / loopback / SSRF
+        # Check for RFC 1918 / loopback / link-local / IPv6 private / SSRF addresses
         is_private_ip = bool(PRIVATE_IP_REGEX.search(url_str))
+        if not is_private_ip:
+            try:
+                parsed = urlparse(url_str if "://" in url_str else f"http://{url_str}")
+                host = (parsed.hostname or "").strip().lower()
+                if host in ("localhost", "0.0.0.0", "::1"):
+                    is_private_ip = True
+                elif host:
+                    ip_obj = ipaddress.ip_address(host)
+                    if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved or ip_obj.is_unspecified:
+                        is_private_ip = True
+            except ValueError:
+                pass
 
         return {
             "valid": True,
@@ -311,10 +332,23 @@ class SecurityGuard:
         }
 
     @staticmethod
-    def check_auth_rate_limit(client_id: str, max_attempts: int = 5, window_seconds: int = 60) -> Dict[str, Any]:
+    def check_auth_rate_limit(
+        client_id: str,
+        max_attempts: int = 5,
+        window_seconds: int = 60,
+        persist: bool = False
+    ) -> Dict[str, Any]:
         """
         Anti-brute-force rate limiter for login and registration attempts.
+        Uses SQLite persistence when persist=True, or in-memory tracking for unit isolation.
         """
+        if persist:
+            from src.core.database import DatabaseManager
+            return DatabaseManager.check_persistent_rate_limit(
+                key=client_id,
+                max_attempts=max_attempts,
+                window_seconds=window_seconds
+            )
         now = time.time()
         attempts = _AUTH_ATTEMPTS.get(client_id, [])
         valid_attempts = [t for t in attempts if now - t < window_seconds]

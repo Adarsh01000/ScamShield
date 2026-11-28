@@ -62,4 +62,15 @@ def test_evaluation_agent():
     assert "text_evaluation" in report
     assert "url_evaluation" in report
     assert "ablation_experiments" in report
+    assert report["url_evaluation"]["data_leakage_overlap_count"] == 0
     assert report["url_evaluation"]["f1_score"] >= 0.80
+
+
+def test_real_sample_image_bytes_pipeline():
+    sample_path = os.path.join(os.path.dirname(__file__), "..", "sample_data", "sbi_kyc_fraud.png")
+    with open(sample_path, "rb") as f:
+        img_bytes = f.read()
+    orchestrator = OrchestratorAgent()
+    res = orchestrator.analyze(content="sbi_kyc_fraud.png", image_bytes=img_bytes, image_name="sbi_kyc_fraud.png", modality="screenshot")
+    assert res.risk_score >= 50.0
+    assert any(e.source in ("ocr_agent", "ocr_nlp_agent", "ocr_url_agent", "vision_agent") for e in res.evidences)
