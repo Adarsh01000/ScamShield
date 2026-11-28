@@ -101,6 +101,15 @@ class DatabaseManager:
                     locked_until REAL NOT NULL DEFAULT 0.0
                 );
                 """)
+
+                # 5. Revoked JWT Tokens Table (jti denylist)
+                conn.execute("""
+                CREATE TABLE IF NOT EXISTS revoked_tokens (
+                    jti TEXT PRIMARY KEY,
+                    expires_at REAL NOT NULL
+                );
+                """)
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_revoked_exp ON revoked_tokens(expires_at);")
         finally:
             conn.close()
 
@@ -370,6 +379,92 @@ class DatabaseManager:
                 "threats_detected": threats_detected,
                 "total_audits": total_audits
             }
+        finally:
+            conn.close()
+
+    # -------------------------------------------------------------------------
+    # JWT REVOCATION & PERSISTENT RATE LIMITING
+    # -------------------------------------------------------------------------
+
+    @classmethod
+    def revoke_token(cls, jti: str, expires_at: float) -> None:
+        """Persists a revoked JWT ID until its natural expiration."""
+        if not jti:
+            return
+        import time as _time
+        conn = cls.get_connection()
+        try:
+            with conn:
+                conn.execute("DELETE FROM revoked_tokens WHERE expires_at < ?;", (_time.time(),))
+                conn.execute(
+                    "INSERT OR REPLACE INTO revoked_tokens (jti, expires_at) VALUES (?, ?);",
+                    (jti, float(expires_at))
+                )
+        finally:
+            conn.close()
+
+    @classmethod
+    def is_token_revoked(cls, jti: str) -> bool:
+        """Checks whether a JWT ID has been revoked."""
+        if not jti:
+            return False
+        conn = cls.get_connection()
+        try:
+            row = conn.execute("SELECT 1 FROM revoked_tokens WHERE jti = ? LIMIT 1;", (jti,)).fetchone()
+            return row is not None
+        finally:
+            conn.close()
+
+    @classmethod
+    def check_persistent_rate_limit(cls, key: str, max_attempts: int = 5, window_seconds: int = 60) -> Dict[str, Any]:
+        """SQLite-backed sliding-window rate limiter for auth endpoints."""
+        import time as _time
+        now = _time.time()
+        conn = cls.get_connection()
+        try:
+            with conn:
+                row = conn.execute(
+                    "SELECT count, first_attempt, locked_until FROM rate_limits WHERE key = ? LIMIT 1;",
+                    (key,)
+                ).fetchone()
+                if row:
+                    count, first_attempt, locked_until = row["count"], row["first_attempt"], row["locked_until"]
+                    if locked_until > now:
+                        retry_after = max(1, int(locked_until - now) + 1)
+                        return {
+                            "allowed": False,
+                            "retry_after": retry_after,
+                            "error": f"Too many failed login attempts. Account temporarily locked for {retry_after} seconds."
+                        }
+                    if now - first_attempt >= window_seconds:
+                        count = 1
+                        first_attempt = now
+                        locked_until = 0.0
+                    else:
+                        count += 1
+                        if count > max_attempts:
+                            locked_until = first_attempt + window_seconds
+                            retry_after = max(1, int(locked_until - now) + 1)
+                            conn.execute(
+                                "UPDATE rate_limits SET count = ?, locked_until = ? WHERE key = ?;",
+                                (count, locked_until, key)
+                            )
+                            return {
+                                "allowed": False,
+                                "retry_after": retry_after,
+                                "error": f"Too many failed login attempts. Account temporarily locked for {retry_after} seconds."
+                            }
+                    conn.execute(
+                        "UPDATE rate_limits SET count = ?, first_attempt = ?, locked_until = ? WHERE key = ?;",
+                        (count, first_attempt, locked_until, key)
+                    )
+                    return {"allowed": True, "retry_after": 0, "remaining_attempts": max(0, max_attempts - count)}
+                else:
+                    conn.execute(
+                        "INSERT INTO rate_limits (key, count, first_attempt, locked_until) VALUES (?, 1, ?, 0.0);",
+                        (key, now)
+                    )
+                    return {"allowed": True, "retry_after": 0, "remaining_attempts": max_attempts - 1}
         finally:
             conn.close()
 

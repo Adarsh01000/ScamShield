@@ -20,9 +20,14 @@ class OCRAgent:
 
     def _init_tesseract(self):
         try:
+            import shutil
             import pytesseract
+            which_tesseract = shutil.which("tesseract")
             common_paths = [
+                which_tesseract,
                 settings.TESSERACT_CMD,
+                "/usr/bin/tesseract",
+                "/usr/local/bin/tesseract",
                 r"C:\Program Files\Tesseract-OCR\tesseract.exe",
                 r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
                 os.path.expanduser(r"~\AppData\Local\Programs\Tesseract-OCR\tesseract.exe")
@@ -95,11 +100,20 @@ class OCRAgent:
             except Exception as e:
                 print(f"[OCRAgent] Tesseract execution failed: {e}")
 
-        # 2. Try Windows Native WinRT OCR (super-fast, built-in)
+        # 2. Try Windows Native WinRT OCR (run in worker thread if an event loop is already running)
         if not extracted_text.strip() and pil_img and self.winocr_available:
             try:
+                import asyncio
+                import concurrent.futures
                 import winocr
-                ocr_data = winocr.recognize_pil_sync(pil_img)
+
+                try:
+                    asyncio.get_running_loop()
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                        ocr_data = pool.submit(winocr.recognize_pil_sync, pil_img).result(timeout=10)
+                except RuntimeError:
+                    ocr_data = winocr.recognize_pil_sync(pil_img)
+
                 if ocr_data and isinstance(ocr_data, dict) and ocr_data.get("text"):
                     extracted_text = ocr_data["text"]
                     if extracted_text.strip():

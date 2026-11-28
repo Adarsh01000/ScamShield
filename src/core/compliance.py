@@ -50,7 +50,7 @@ Prior to persisting or passing any suspect payload to our analysis pipeline, our
 - **Right to Erasure (Forget Me):** Authenticated users can purge their entire scan history instantly via the User Dashboard or by contacting our Grievance Officer.
 
 ### 6. Third-Party Sharing & Storage Security
-We do **not** sell, rent, or monetize user data. All database records use parameterized encryption, Row Level Security (RLS), and zero public access permissions.
+We do **not** sell, rent, or monetize user data. The local runtime persists records in an isolated SQLite database using parameterized queries; an optional PostgreSQL/Supabase Row Level Security (RLS) migration is also included for cloud deployments.
 """
 
 TERMS_AND_CONDITIONS_TEXT = """
@@ -82,11 +82,12 @@ COOKIE_POLICY_TEXT = """
 ### 1. What Are Cookies?
 Cookies and local storage tokens are small text files placed on your device to ensure reliable, secure web operation.
 
-### 2. Categorization of Cookies We Use
-1. **Strictly Necessary Cookies (Essential):**
+### 2. Categorization of Session & Consent Tokens
+Note: In the local Streamlit runtime, session state and consent preferences are held in server-side `st.session_state`, and the FastAPI REST API authenticates via `Authorization: Bearer` headers rather than setting browser cookies.
+1. **Strictly Necessary (Essential):**
    - `_scamshield_session`: Maintains your active UI state across tabs.
    - `_scamshield_token`: Cryptographically signed JSON Web Token (JWT) authenticating your session securely.
-   - `_scamshield_csrf`: Cryptographic nonce preventing cross-site request forgery.
+   - `_scamshield_csrf`: Built-in Streamlit XSRF protection token preventing cross-site request forgery.
    *These cannot be disabled as the system cannot function securely without them.*
 
 2. **Preference Cookies (Functional):**
@@ -126,8 +127,8 @@ FORM_CONSENT_STATEMENT = (
 VERIFIED_CLAIMS_DISCLOSURE = """
 ### Authentic Benchmark Metrics & Trust Transparency
 - **Zero Fake Reviews:** ScamShield AI does not display manufactured testimonials, fabricated star ratings, or unverified customer endorsements.
-- **Empirical Evaluation:** Performance metrics (93.4% precision on synthetic test vectors, 0.942 F1-score) are generated via reproducible test suites (`src/agents/evaluation.py`).
-- **Explainable Decisions:** All risk scores are directly derived from transparent, audited indicator rules and pre-trained Random Forest decision trees, not unverified claims.
+- **Empirical Evaluation & Limitations:** Precision, recall, F1-score, and confusion matrices are computed live via `src/agents/evaluation.py` against in-repo curated/synthetic held-out datasets (`src/data/evaluation_dataset.py`). Text detection is rule-based, visual banner detection is RGB-threshold-based, and the URL Random Forest is trained on an 80-sample curated dataset.
+- **Explainable Decisions:** All risk scores are directly derived from transparent, audited indicator rules and the Random Forest URL classifier; the optional Gemini LLM is used only for explanation phrasing.
 """
 
 THIRD_PARTY_EMBED_REGISTRY = [

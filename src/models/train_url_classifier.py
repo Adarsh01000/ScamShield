@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 
 import joblib
 import pandas as pd
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import train_test_split, StratifiedKFold, cross_val_score
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, confusion_matrix
 
@@ -35,6 +35,8 @@ def train_and_save_model(model_save_path: str = "src/models/url_classifier.jobli
     
     print("[3/4] Training Random Forest Classifier...")
     clf = RandomForestClassifier(n_estimators=100, max_depth=6, random_state=42)
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    cv_f1 = cross_val_score(clf, df, labels, cv=cv, scoring="f1")
     clf.fit(X_train, y_train)
     
     y_pred = clf.predict(X_test)
@@ -54,6 +56,8 @@ def train_and_save_model(model_save_path: str = "src/models/url_classifier.jobli
         "confusion_matrix": cm.tolist(),
         "train_samples": len(X_train),
         "test_samples": len(X_test),
+        "cv_5fold_f1_mean": round(float(cv_f1.mean()), 4),
+        "cv_5fold_f1_std": round(float(cv_f1.std()), 4),
         "feature_importances": {
             feat: round(float(imp), 4)
             for feat, imp in zip(feature_names, clf.feature_importances_)

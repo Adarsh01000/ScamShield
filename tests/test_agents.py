@@ -39,3 +39,4 @@ def test_risk_fusion_agent():
     score, indicators = agent.calculate_risk([ev1])
     assert score == 40.0
     assert indicators == ["test"]
+    assert "weights_used" not in agent.last_audit_trail

@@ -25,10 +25,10 @@ Aligned with `DESIGN.md` and `README(1).md`:
 ## ⚖️ Legal, Privacy & Statutory Compliance Framework
 - **Privacy Policy**: Full compliance with India's Digital Personal Data Protection (DPDP) Act 2023, EU GDPR, and CCPA.
 - **Terms and Conditions**: Outlines acceptable usage, educational scope, and non-reliance disclaimers.
-- **Cookie Policy & Interactive Consent**: Categorized into Strictly Necessary (JWT, CSRF, Session), Preferences (PII toggle), and Analytics. Users can accept all, reject optional, or customize consent with local persistence.
+- **Cookie Policy & Session Storage**: Categorized into Strictly Necessary, Preferences, and Analytics. The Streamlit web console stores consent and session state in server-side `st.session_state`, while the FastAPI backend uses `Authorization: Bearer` JWTs (no browser tracking cookies are set).
 - **Refund Policy**: 14-day money-back guarantee for unused API tier credits with pro-rata adjustments.
-- **Form Consent & Data Minimization**: Mandatory opt-in checkbox before executing scans. Automated PII scrubbing masks banking cards, Aadhaar, PAN, phone numbers, and emails before analysis or storage.
-- **Zero Fake Reviews & Trust Transparency**: Removed all fabricated quotes, artificial 5-star ratings, or unsupported claims like "100% scam proof". Displays verified, reproducible test benchmark metrics (93.4% accuracy).
+- **Form Consent & Data Minimization**: Mandatory opt-in checkbox in the UI (and `consent` enforcement on `/analyze/*` API routes). Automated PII scrubbing masks banking cards, Aadhaar, PAN, phone numbers, and emails before persistence.
+- **Zero Fake Reviews & Trust Transparency**: Removed all fabricated quotes, artificial 5-star ratings, or unsupported claims like "100% scam proof". Displays reproducible benchmark metrics generated from the in-repo curated/synthetic evaluation datasets (`src/data/evaluation_dataset.py`, `src/data/url_dataset.py`).
 - **Third-Party Embeds & Image Copyright**: Full transparency registry for fonts, CDNs, and custom open-source SVG assets.
 
 ---
@@ -43,7 +43,7 @@ Aligned with `DESIGN.md` and `README(1).md`:
 6. **Don't Trust Frontend User IDs**: `user_id` is extracted strictly from verified token claims, never from client parameters.
 7. **Isolate User Data**: Multi-tenant database partitioning (`WHERE user_id = :id`) ensures users can only access their own scans.
 8. **Lock Down Your Database**: SQLite engine configured with Write-Ahead Logging (WAL), foreign key constraints, and 100% parameterized queries.
-9. **Secure Supabase & Storage**: Production SQL migration (`supabase/migrations/20261121_scamshield_rls_security.sql`) enforcing Row Level Security (RLS) on tables and evidence buckets.
+9. **Secure Supabase & Storage (Optional Schema)**: Production SQL migration (`supabase/migrations/20261121_scamshield_rls_security.sql`) provides Row Level Security (RLS) policies for PostgreSQL/Supabase deployments; the local runtime uses SQLite.
 10. **Protect Admin Routes**: Dedicated `/admin/metrics`, `/admin/users`, and `/admin/audit-logs` endpoints strictly enforce `role == "admin"` with 403 Forbidden guards.
 11. **Disable Production Debug Mode**: FastAPI `debug=False` and Streamlit production configurations disable debug tracebacks.
 12. **Hide Detailed Errors**: Unhandled exceptions return generic masked messages with traceable reference IDs (`ERR-XXXX`).
@@ -51,8 +51,8 @@ Aligned with `DESIGN.md` and `README(1).md`:
 14. **Sanitize User Content**: HTML entity escaping (`html.escape`), non-printable control byte stripping, and Unicode NFKC normalization.
 15. **Secure File Uploads**: Image format verification via Pillow magic bytes, strict 5 MB file size limit, and randomized UUID filenames.
 16. **Prevent SQL Injection**: 100% parameterized SQL syntax (`?` and `:named_params`). Zero string formatting in queries.
-17. **Rate-Limit Login and Signup**: Anti-brute force limiter (max 5 attempts per 60s per IP) with temporary account lockout.
-18. **Rate Limit Tokens**: Token bucket sliding-window request throttling (30 req/min) returning HTTP 429 Too Many Requests.
+17. **Rate-Limit Login and Signup**: In-memory sliding-window anti-brute-force limiter (max 5 attempts per 60s per IP hash).
+18. **Rate Limit Tokens**: In-memory sliding-window request throttling (30 req/min) returning HTTP 429 Too Many Requests.
 19. **Test as an Untrusted User**: Dedicated automated negative test suite (`tests/test_untrusted_user.py`) asserting 401/403/429/422 responses.
 20. **AI Security Check**: Automated security audit verifier (`tests/test_security_audit.py`) validating all 20 security rules with 100% pass rate.
 
@@ -139,7 +139,7 @@ API Documentation (Swagger UI): `http://127.0.0.1:8000/docs`
 
 ## 🧪 Running Automated Tests & Security Audits
 
-Execute the comprehensive 52-test automated verification suite:
+Execute the comprehensive 66-test automated verification suite:
 ```powershell
 .\venv\Scripts\python -m pytest tests/test_agents.py tests/test_multimodal.py tests/test_orchestrator.py tests/test_security.py tests/test_api.py tests/test_untrusted_user.py tests/test_security_audit.py -v
 ```

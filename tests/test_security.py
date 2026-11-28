@@ -45,6 +45,16 @@ def test_validate_url_protocols():
     assert res_priv["valid"] is True
     assert res_priv["is_private_ip"] is True
 
+    ipv6_loopback = "http://[::1]:8000/admin"
+    res_v6 = SecurityGuard.validate_url(ipv6_loopback)
+    assert res_v6["valid"] is True
+    assert res_v6["is_private_ip"] is True
+
+    obfuscated_js = "java\tscript:alert(1)"
+    res_obf = SecurityGuard.validate_url(obfuscated_js)
+    assert res_obf["valid"] is False
+    assert res_obf["is_dangerous"] is True
+
 def test_redact_pii():
     text_with_pii = (
         "Pay to 9876543210 or card 4111-2222-3333-4444. "

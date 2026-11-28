@@ -129,30 +129,35 @@ TEXT_EVALUATION_DATA = [
     }
 ]
 
+# Strictly held-out URL evaluation set (0% overlap with src/data/url_dataset.py)
 URL_EVALUATION_DATA = [
-    # 10 Legitimate URLs (0)
-    ("https://www.google.com", 0),
-    ("https://github.com", 0),
-    ("https://en.wikipedia.org", 0),
-    ("https://www.amazon.com", 0),
-    ("https://www.apple.com", 0),
-    ("https://www.microsoft.com", 0),
-    ("https://stackoverflow.com", 0),
-    ("https://www.onlinesbi.sbi", 0),
-    ("https://mail.google.com", 0),
-    ("https://www.netflix.com", 0),
+    # 12 Held-out Legitimate URLs (0) — includes login/query paths & HTTP
+    ("https://www.mozilla.org/en-US/firefox/", 0),
+    ("https://duckduckgo.com/?q=cybersecurity", 0),
+    ("https://www.khanacademy.org/computing/computer-science", 0),
+    ("https://www.npmjs.com/package/react", 0),
+    ("https://www.dropbox.com/login", 0),
+    ("https://zoom.us/signin", 0),
+    ("https://www.flipkart.com/account/login", 0),
+    ("https://www.axisbank.com/retail/calculators", 0),
+    ("https://cybercrime.gov.in/Webform/Accept.aspx", 0),
+    ("https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx", 0),
+    ("http://example.org/documentation/getting-started", 0),
+    ("https://store.steampowered.com/login/", 0),
 
-    # 10 Phishing URLs (1)
-    ("http://paypal-security-update-center.xyz/login.php", 1),
-    ("http://192.168.1.105/sbi/verify-kyc.html", 1),
-    ("http://account-verification-amazon.top/signin-secure", 1),
-    ("http://appleid-support-security-alert.tk/re-login", 1),
-    ("http://hdfc-bank-online-verification.icu/pan-card-update", 1),
-    ("http://free-gift-card-bonus-claim.buzz/win-iphone-today", 1),
-    ("http://wellsfargo-security-alert-online.live/verify-credentials", 1),
-    ("http://customs-tax-clearance-parcel.top/pay-pending-duty", 1),
-    ("http://electricity-bill-unpaid-disconnected.icu/instant-pay", 1),
-    ("http://epfo-claim-settlement-kyc.work/epf/member-passbook", 1)
+    # 12 Held-out Phishing URLs (1) — includes both HTTP and HTTPS phishing
+    ("https://axisbank-kyc-verification-alert.xyz/update", 1),
+    ("https://paytm-wallet-suspended-rekyc.top/verify-otp", 1),
+    ("https://coinbase-security-withdrawal-lock.icu/confirm", 1),
+    ("https://fedex-customs-duty-pending-2026.buzz/pay", 1),
+    ("http://203.0.113.45/netbanking/sbi/login.php", 1),
+    ("https://accounts-google-security-checkup.work/signin", 1),
+    ("https://steam-community-free-gift-claim.click/reward", 1),
+    ("https://epfo-pf-withdrawal-kyc-update.online/claim", 1),
+    ("http://172.16.0.99/hdfc/pan-verify.html", 1),
+    ("https://whatsapp-web-qr-session-verify.live/auth", 1),
+    ("https://incometax-efiling-refund-portal.monster/bank-details", 1),
+    ("https://xn--pypal-4ve.com/login/authenticate", 1)
 ]
 
 MULTIMODAL_EVALUATION_DATA = [

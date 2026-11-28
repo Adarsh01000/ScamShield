@@ -45,7 +45,7 @@ app = FastAPI(
 # CORS Configuration
 allowed_origins = ["http://localhost:8501", "http://127.0.0.1:8501", "http://localhost:3000"]
 if settings.ENVIRONMENT == "production":
-    allowed_origins = [o.strip() for o in settings.DATABASE_URL.split(",") if o.strip()]
+    allowed_origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
 
 app.add_middleware(
     CORSMiddleware,
@@ -98,7 +98,7 @@ class SecurityHeadersMiddleware:
                     (b"referrer-policy", b"strict-origin-when-cross-origin"),
                     (b"strict-transport-security", b"max-age=31536000; includeSubDomains"),
                     (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
-                    (b"content-security-policy", b"default-src 'self'; font-src 'self' https://fonts.gstatic.com data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: https:; script-src 'self' 'unsafe-inline';")
+                    (b"content-security-policy", b"default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; font-src 'self' https://fonts.gstatic.com data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: https:; script-src 'self' 'unsafe-inline';")
                 ])
                 message["headers"] = headers
             await send(message)
@@ -152,6 +152,11 @@ class QuickScanRequest(BaseModel):
 # -----------------------------------------------------------------------------
 # CORE PUBLIC ENDPOINTS
 # -----------------------------------------------------------------------------
+@app.get("/health")
+def health_check():
+    return {"status": "ok", "environment": settings.ENVIRONMENT}
+
+
 @app.get("/")
 def root():
     return {
@@ -177,13 +182,27 @@ def root():
 # -----------------------------------------------------------------------------
 # AUTHENTICATION & RBAC ENDPOINTS (Rate-Limited)
 # -----------------------------------------------------------------------------
+def _get_client_ip(request: Optional[Request]) -> str:
+    if request:
+        fwd = request.headers.get("x-forwarded-for") if hasattr(request, "headers") else None
+        if fwd:
+            return fwd.split(",")[0].strip()
+        if getattr(request, "client", None):
+            return request.client.host
+    return "127.0.0.1"
+
+
 @app.post("/auth/register", status_code=status.HTTP_201_CREATED)
 def register(payload: UserRegisterRequest, request: Request = None):
-    client_ip = request.client.host if (request and request.client) else "127.0.0.1"
+    client_ip = _get_client_ip(request)
     ip_hash = SecurityGuard.hash_identifier(client_ip)
 
-    # 1. Rate-limit registration attempts
-    rate_res = SecurityGuard.check_auth_rate_limit(f"reg_{ip_hash}", max_attempts=settings.AUTH_RATE_LIMIT_PER_MINUTE)
+    # 1. Rate-limit registration attempts (persisted in SQLite)
+    rate_res = SecurityGuard.check_auth_rate_limit(
+        f"reg_{ip_hash}",
+        max_attempts=settings.AUTH_RATE_LIMIT_PER_MINUTE,
+        persist=True
+    )
     if not rate_res["allowed"]:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=rate_res["error"])
 
@@ -194,8 +213,8 @@ def register(payload: UserRegisterRequest, request: Request = None):
             detail="Form consent is required: You must agree to the Privacy Policy and Terms of Service."
         )
 
-    # Restrict self-registration of admin roles
-    assigned_role = "admin" if (payload.role == "admin" and not DatabaseManager.list_users(limit=1)) else "user"
+    # Never allow self-registration of admin roles on public signup
+    assigned_role = "user"
 
     try:
         user = AuthManager.register_user(payload.email, payload.password, role=assigned_role)
@@ -213,18 +232,22 @@ def register(payload: UserRegisterRequest, request: Request = None):
 
 @app.post("/auth/login")
 def login(payload: UserLoginRequest, request: Request = None):
-    client_ip = request.client.host if (request and request.client) else "127.0.0.1"
+    client_ip = _get_client_ip(request)
     ip_hash = SecurityGuard.hash_identifier(client_ip)
 
-    # 1. Rate-limit login attempts (anti-brute force)
-    rate_res = SecurityGuard.check_auth_rate_limit(f"login_{ip_hash}", max_attempts=settings.AUTH_RATE_LIMIT_PER_MINUTE)
+    # 1. Rate-limit login attempts (anti-brute force, persisted in SQLite)
+    rate_res = SecurityGuard.check_auth_rate_limit(
+        f"login_{ip_hash}",
+        max_attempts=settings.AUTH_RATE_LIMIT_PER_MINUTE,
+        persist=True
+    )
     if not rate_res["allowed"]:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=rate_res["error"])
 
     # 2. Authenticate
     user = AuthManager.authenticate_user(payload.email, payload.password)
     if not user:
-        DatabaseManager.log_audit(None, "AUTH_LOGIN_FAILED", ip_hash, status_code=401, metadata={"email": payload.email})
+        DatabaseManager.log_audit(None, "AUTH_LOGIN_FAILED", ip_hash, status_code=401, metadata={"email": SecurityGuard.redact_pii(payload.email)})
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
 
     token = AuthManager.create_access_token(user["id"], user["email"], user["role"])
@@ -240,6 +263,17 @@ def login(payload: UserLoginRequest, request: Request = None):
 def get_profile(current_user: Dict[str, Any] = Depends(get_current_user)):
     """Server-side permission verified endpoint: Returns current user profile."""
     return {"user": current_user}
+
+
+@app.post("/auth/logout")
+def logout(request: Request, current_user: Dict[str, Any] = Depends(get_current_user)):
+    """Revokes the caller's active JWT access token."""
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        AuthManager.revoke_token(auth_header.split(" ", 1)[1].strip())
+    ip_hash = SecurityGuard.hash_identifier(_get_client_ip(request))
+    DatabaseManager.log_audit(current_user["id"], "AUTH_LOGOUT", ip_hash, status_code=200)
+    return {"message": "Logged out and token revoked."}
 
 
 # -----------------------------------------------------------------------------
@@ -293,6 +327,52 @@ def admin_audit_logs(limit: int = 100, admin: Dict[str, Any] = Depends(require_a
     return {"admin": admin["email"], "total": len(logs), "logs": logs}
 
 
+def _record_user_scan(
+    current_user: Optional[Dict[str, Any]],
+    request: Optional[Request],
+    modality: str,
+    content_preview: str,
+    result: Any
+) -> None:
+    """Persists an authenticated user's scan with PII redacted across preview, evidences, and explanation."""
+    if not (isinstance(current_user, dict) and "id" in current_user):
+        return
+    client_ip = request.client.host if (request and getattr(request, "client", None)) else "127.0.0.1"
+    ip_hash = SecurityGuard.hash_identifier(client_ip)
+    redacted_evidences = []
+    for ev in result.evidences:
+        ev_dict = ev.model_dump()
+        ev_dict["evidence"] = SecurityGuard.redact_pii(ev_dict.get("evidence", ""))
+        redacted_evidences.append(ev_dict)
+    DatabaseManager.record_scan(
+        user_id=current_user["id"],
+        modality=modality,
+        content_preview=SecurityGuard.redact_pii(content_preview),
+        risk_score=result.risk_score,
+        risk_level=result.risk_level,
+        indicators=result.indicators,
+        evidences=redacted_evidences,
+        explanation=SecurityGuard.redact_pii(result.explanation),
+        client_ip_hash=ip_hash
+    )
+
+
+def _enforce_consent_and_injection_guard(consent: Any, sanitized_text: Optional[str] = None) -> None:
+    """Enforces explicit user consent and blocks adversarial prompt injection signatures."""
+    if consent is not True:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Form consent is required: You must agree to the Privacy Policy and Terms of Service."
+        )
+    if sanitized_text:
+        inj_check = SecurityGuard.detect_prompt_injection(sanitized_text)
+        if inj_check["is_injection"]:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=inj_check["risk_warning"]
+            )
+
+
 # -----------------------------------------------------------------------------
 # FORENSIC ANALYSIS ENDPOINTS (Input Validated, Sanitized & PII Scrubbed)
 # -----------------------------------------------------------------------------
@@ -307,27 +387,12 @@ def analyze_quick_scan(
         raise HTTPException(status_code=400, detail="Query cannot be empty.")
 
     sanitized = SecurityGuard.sanitize_text(raw_query)
+    _enforce_consent_and_injection_guard(payload.consent, sanitized)
     if sanitized.lower().startswith(("javascript:", "data:", "file:", "vbscript:")):
         raise HTTPException(status_code=400, detail="Security Block: Dangerous pseudo-protocol detected.")
 
     result = orchestrator.analyze(content=sanitized, modality="auto")
-
-    # If user is authenticated, record scan in isolated history
-    client_ip = request.client.host if (request and getattr(request, "client", None)) else "127.0.0.1"
-    ip_hash = SecurityGuard.hash_identifier(client_ip)
-    if isinstance(current_user, dict) and "id" in current_user:
-        DatabaseManager.record_scan(
-            user_id=current_user["id"],
-            modality="quick_scan",
-            content_preview=SecurityGuard.redact_pii(sanitized),
-            risk_score=result.risk_score,
-            risk_level=result.risk_level,
-            indicators=result.indicators,
-            evidences=[ev.model_dump() for ev in result.evidences],
-            explanation=result.explanation,
-            client_ip_hash=ip_hash
-        )
-
+    _record_user_scan(current_user, request, "quick_scan", sanitized, result)
     return result
 
 
@@ -342,23 +407,9 @@ def analyze_text(
         raise HTTPException(status_code=400, detail="Text cannot be empty.")
 
     sanitized = SecurityGuard.sanitize_text(raw_text)
+    _enforce_consent_and_injection_guard(payload.consent, sanitized)
     result = orchestrator.analyze(content=sanitized, modality="text")
-
-    client_ip = request.client.host if (request and getattr(request, "client", None)) else "127.0.0.1"
-    ip_hash = SecurityGuard.hash_identifier(client_ip)
-    if isinstance(current_user, dict) and "id" in current_user:
-        DatabaseManager.record_scan(
-            user_id=current_user["id"],
-            modality="text",
-            content_preview=SecurityGuard.redact_pii(sanitized),
-            risk_score=result.risk_score,
-            risk_level=result.risk_level,
-            indicators=result.indicators,
-            evidences=[ev.model_dump() for ev in result.evidences],
-            explanation=result.explanation,
-            client_ip_hash=ip_hash
-        )
-
+    _record_user_scan(current_user, request, "text", sanitized, result)
     return result
 
 
@@ -372,36 +423,28 @@ def analyze_url(
     if not raw_url:
         raise HTTPException(status_code=400, detail="URL cannot be empty.")
 
+    _enforce_consent_and_injection_guard(payload.consent)
     url_check = SecurityGuard.validate_url(raw_url)
     if not url_check["valid"]:
         raise HTTPException(status_code=400, detail=url_check["error"])
 
     result = orchestrator.analyze(content=url_check["sanitized_url"], modality="url")
-
-    client_ip = request.client.host if (request and getattr(request, "client", None)) else "127.0.0.1"
-    ip_hash = SecurityGuard.hash_identifier(client_ip)
-    if isinstance(current_user, dict) and "id" in current_user:
-        DatabaseManager.record_scan(
-            user_id=current_user["id"],
-            modality="url",
-            content_preview=url_check["sanitized_url"],
-            risk_score=result.risk_score,
-            risk_level=result.risk_level,
-            indicators=result.indicators,
-            evidences=[ev.model_dump() for ev in result.evidences],
-            explanation=result.explanation,
-            client_ip_hash=ip_hash
-        )
-
+    _record_user_scan(current_user, request, "url", url_check["sanitized_url"], result)
     return result
 
 
 @app.post("/analyze/screenshot")
 async def analyze_screenshot(
     file: UploadFile = File(...),
+    consent: bool = Form(True),
     request: Request = None,
     current_user: Optional[Dict[str, Any]] = Depends(get_current_user_optional)
 ):
+    if consent is False:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Form consent is required: You must agree to the Privacy Policy and Terms of Service."
+        )
     image_bytes = await file.read()
     if not image_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
@@ -416,22 +459,7 @@ async def analyze_screenshot(
         image_name=validation["safe_name"],
         modality="screenshot"
     )
-
-    client_ip = request.client.host if (request and getattr(request, "client", None)) else "127.0.0.1"
-    ip_hash = SecurityGuard.hash_identifier(client_ip)
-    if isinstance(current_user, dict) and "id" in current_user:
-        DatabaseManager.record_scan(
-            user_id=current_user["id"],
-            modality="screenshot",
-            content_preview=validation["safe_name"],
-            risk_score=result.risk_score,
-            risk_level=result.risk_level,
-            indicators=result.indicators,
-            evidences=[ev.model_dump() for ev in result.evidences],
-            explanation=result.explanation,
-            client_ip_hash=ip_hash
-        )
-
+    _record_user_scan(current_user, request, "screenshot", validation["safe_name"], result)
     return result
 
 
@@ -439,9 +467,15 @@ async def analyze_screenshot(
 async def analyze_multimodal(
     text: Optional[str] = Form(None),
     file: Optional[UploadFile] = File(None),
+    consent: bool = Form(True),
     request: Request = None,
     current_user: Optional[Dict[str, Any]] = Depends(get_current_user_optional)
 ):
+    if consent is False:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Form consent is required: You must agree to the Privacy Policy and Terms of Service."
+        )
     image_bytes = None
     safe_filename = None
     if file:
@@ -453,6 +487,13 @@ async def analyze_multimodal(
             safe_filename = validation["safe_name"]
 
     sanitized_text = SecurityGuard.sanitize_text(text) if text else None
+    if sanitized_text:
+        inj_check = SecurityGuard.detect_prompt_injection(sanitized_text)
+        if inj_check["is_injection"]:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=inj_check["risk_warning"]
+            )
     if not sanitized_text and not image_bytes:
         raise HTTPException(status_code=400, detail="Provide at least text or a screenshot.")
 
@@ -462,22 +503,7 @@ async def analyze_multimodal(
         image_name=safe_filename,
         modality="multimodal"
     )
-
-    client_ip = request.client.host if (request and getattr(request, "client", None)) else "127.0.0.1"
-    ip_hash = SecurityGuard.hash_identifier(client_ip)
-    if isinstance(current_user, dict) and "id" in current_user:
-        DatabaseManager.record_scan(
-            user_id=current_user["id"],
-            modality="multimodal",
-            content_preview=SecurityGuard.redact_pii(sanitized_text or (safe_filename or "")),
-            risk_score=result.risk_score,
-            risk_level=result.risk_level,
-            indicators=result.indicators,
-            evidences=[ev.model_dump() for ev in result.evidences],
-            explanation=result.explanation,
-            client_ip_hash=ip_hash
-        )
-
+    _record_user_scan(current_user, request, "multimodal", sanitized_text or (safe_filename or ""), result)
     return result
 
 

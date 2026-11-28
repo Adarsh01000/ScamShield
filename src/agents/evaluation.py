@@ -10,6 +10,7 @@ from src.data.evaluation_dataset import (
     URL_EVALUATION_DATA,
     MULTIMODAL_EVALUATION_DATA
 )
+from src.data.url_dataset import DATASET as URL_TRAIN_DATASET
 
 def compute_binary_metrics(y_true: List[int], y_pred: List[int]) -> Dict[str, Any]:
     tp = sum(1 for yt, yp in zip(y_true, y_pred) if yt == 1 and yp == 1)
@@ -87,6 +88,12 @@ class EvaluationAgent:
         y_true = []
         y_pred = []
         details = []
+        false_positives = []
+        false_negatives = []
+
+        train_urls = {u for u, _ in URL_TRAIN_DATASET}
+        eval_urls = {u for u, _ in URL_EVALUATION_DATA}
+        overlap_count = len(train_urls & eval_urls)
 
         for url, label in URL_EVALUATION_DATA:
             res = self.url_agent.analyze(UserInput(content=url, modality="url"))
@@ -94,15 +101,24 @@ class EvaluationAgent:
             y_true.append(label)
             y_pred.append(pred)
 
-            details.append({
+            record = {
                 "url": url,
                 "ground_truth": "Phishing" if label == 1 else "Legitimate",
                 "predicted": "Phishing" if pred == 1 else "Legitimate",
                 "score": res.modality_score,
+                "ml_probability": res.metadata.get("ml_probability"),
                 "indicators": [e.indicator for e in res.evidence_list]
-            })
+            }
+            details.append(record)
+            if label == 0 and pred == 1:
+                false_positives.append(record)
+            elif label == 1 and pred == 0:
+                false_negatives.append(record)
 
         metrics = compute_binary_metrics(y_true, y_pred)
+        metrics["data_leakage_overlap_count"] = overlap_count
+        metrics["false_positives"] = false_positives
+        metrics["false_negatives"] = false_negatives
         metrics["records"] = details
         return metrics
 
@@ -166,9 +182,20 @@ class EvaluationAgent:
 
         # 5. Full Multi-Modal Fusion (Orchestrated cross-modal + correlation boost)
         pred_full_fusion = []
+        sample_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "sample_data"))
         for s in scenarios:
             if s["modality"] == "screenshot":
-                res = self.orchestrator.analyze(content=s["content"], image_name=s["content"], modality="screenshot")
+                img_path = os.path.join(sample_dir, s["content"])
+                img_bytes = None
+                if os.path.exists(img_path):
+                    with open(img_path, "rb") as f:
+                        img_bytes = f.read()
+                res = self.orchestrator.analyze(
+                    content=s["content"],
+                    image_bytes=img_bytes,
+                    image_name=s["content"],
+                    modality="screenshot"
+                )
             else:
                 res = self.orchestrator.analyze(content=s["content"], modality="text")
             pred_full_fusion.append(1 if res.risk_score >= 40.0 else 0)
