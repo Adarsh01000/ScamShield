@@ -6,11 +6,10 @@ def create_shortcut():
     target_bat = os.path.join(project_root, "Launch_ScamShield_AI.bat")
     
     # User Desktop paths
+    user_home = os.environ.get("USERPROFILE") or os.path.expanduser("~")
     desktop_paths = [
-        os.path.join(os.environ.get("USERPROFILE", ""), "OneDrive", "Desktop"),
-        os.path.join(os.environ.get("USERPROFILE", ""), "Desktop"),
-        r"C:\Users\DELL\OneDrive\Desktop",
-        r"C:\Users\DELL\Desktop"
+        os.path.join(user_home, "OneDrive", "Desktop"),
+        os.path.join(user_home, "Desktop"),
     ]
     
     valid_desktops = [p for p in desktop_paths if os.path.exists(p)]
